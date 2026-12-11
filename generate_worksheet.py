@@ -11,6 +11,7 @@ from pathlib import Path
 
 import arabic_reshaper
 from bidi.algorithm import get_display
+import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -56,7 +57,7 @@ GRAY = colors.HexColor("#B8B8B8")
 LIGHT_GRAY = colors.HexColor("#D4D4D4")
 PAGE_W, PAGE_H = A4
 FIND_GROUP_SIZE = 7
-DOT_STEP = 14
+DOT_STEP = 18
 DOT_RADIUS = 1.55
 
 
@@ -269,13 +270,115 @@ def dotted_glyph_points(
     )
     draw = ImageDraw.Draw(image)
     draw.text((padding - bounds[0], padding - bounds[1]), character, font=font, fill=255)
-    pixels = image.load()
-    return tuple(
-        (x, y)
-        for y in range(step // 2, image.height, step)
-        for x in range(step // 2, image.width, step)
-        if pixels[x, y] > 80
-    )
+    skeleton = skeletonize(np.asarray(image) > 80)
+    return tuple(sample_skeleton(skeleton, step))
+
+
+def skeletonize(mask: np.ndarray) -> np.ndarray:
+    """Reduce a filled glyph to a one-pixel centerline using Zhang-Suen thinning."""
+    image = np.pad(mask.astype(np.uint8), 1)
+
+    while True:
+        changed = False
+        for phase in (0, 1):
+            north = image[:-2, 1:-1]
+            north_east = image[:-2, 2:]
+            east = image[1:-1, 2:]
+            south_east = image[2:, 2:]
+            south = image[2:, 1:-1]
+            south_west = image[2:, :-2]
+            west = image[1:-1, :-2]
+            north_west = image[:-2, :-2]
+            neighbors = (
+                north,
+                north_east,
+                east,
+                south_east,
+                south,
+                south_west,
+                west,
+                north_west,
+            )
+            count = sum(neighbor for neighbor in neighbors)
+            transitions = sum(
+                ((neighbors[index] == 0) & (neighbors[(index + 1) % 8] == 1))
+                for index in range(8)
+            )
+            center = image[1:-1, 1:-1]
+            remove = (
+                (center == 1)
+                & (count >= 2)
+                & (count <= 6)
+                & (transitions == 1)
+            )
+            if phase == 0:
+                remove &= (north * east * south == 0) & (east * south * west == 0)
+            else:
+                remove &= (north * east * west == 0) & (north * south * west == 0)
+
+            if np.any(remove):
+                center[remove] = 0
+                changed = True
+
+        if not changed:
+            return image[1:-1, 1:-1].astype(bool)
+
+
+def sample_skeleton(skeleton: np.ndarray, step: int) -> list[tuple[int, int]]:
+    points = {tuple(point[::-1]) for point in np.argwhere(skeleton)}
+    components: list[set[tuple[int, int]]] = []
+
+    while points:
+        component = set()
+        stack = [points.pop()]
+        while stack:
+            x, y = stack.pop()
+            component.add((x, y))
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    neighbor = (x + dx, y + dy)
+                    if neighbor in points:
+                        points.remove(neighbor)
+                        stack.append(neighbor)
+        components.append(component)
+
+    sampled = []
+    minimum_distance_squared = (step / 2) ** 2
+    for component in components:
+        candidates = set(component)
+        endpoints = [
+            point
+            for point in component
+            if sum(
+                (point[0] + dx, point[1] + dy) in component
+                for dx in (-1, 0, 1)
+                for dy in (-1, 0, 1)
+                if dx != 0 or dy != 0
+            )
+            <= 1
+        ]
+        selected = [min(endpoints or component, key=lambda point: (point[1], point[0]))]
+
+        while candidates - set(selected):
+            remaining = candidates - set(selected)
+            next_point = max(
+                remaining,
+                key=lambda point: min(
+                    (point[0] - chosen[0]) ** 2 + (point[1] - chosen[1]) ** 2
+                    for chosen in selected
+                ),
+            )
+            nearest_distance_squared = min(
+                (next_point[0] - chosen[0]) ** 2 + (next_point[1] - chosen[1]) ** 2
+                for chosen in selected
+            )
+            if nearest_distance_squared < minimum_distance_squared:
+                break
+            selected.append(next_point)
+
+        sampled.extend(selected)
+
+    return sampled
 
 
 def draw_dotted_glyph(
