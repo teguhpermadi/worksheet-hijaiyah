@@ -53,6 +53,7 @@ BLACK = colors.HexColor("#171717")
 GRAY = colors.HexColor("#B8B8B8")
 LIGHT_GRAY = colors.HexColor("#D4D4D4")
 PAGE_W, PAGE_H = A4
+FIND_GROUP_SIZE = 7
 
 
 def shape_arabic(text: str) -> str:
@@ -196,7 +197,7 @@ def draw_intro_page(canvas: Canvas, letter: str, name: str, font_path: Path) -> 
 
 
 def draw_writing_page(
-    canvas: Canvas, letter: str, name: str, font_path: Path
+    canvas: Canvas, letter: str, name: str, dotted_font_path: Path
 ) -> None:
     draw_heading(
         canvas,
@@ -226,7 +227,7 @@ def draw_writing_page(
                 row_y,
                 cell_width * 0.65,
                 84,
-                font_path,
+                dotted_font_path,
             )
 
     canvas.setStrokeColor(LIGHT_GRAY)
@@ -236,6 +237,20 @@ def draw_writing_page(
         canvas.line(left, y, right, y)
     canvas.setDash()
     canvas.showPage()
+
+
+def find_letter_group(letter: str) -> list[str]:
+    letter_index = next(
+        (index for index, (character, _) in enumerate(LETTERS) if character == letter),
+        None,
+    )
+    if letter_index is None:
+        raise ValueError(f"Huruf tidak terdaftar: {letter!r}.")
+    group_start = letter_index // FIND_GROUP_SIZE * FIND_GROUP_SIZE
+    return [
+        character
+        for character, _ in LETTERS[group_start : group_start + FIND_GROUP_SIZE]
+    ]
 
 
 def draw_find_page(
@@ -261,8 +276,8 @@ def draw_find_page(
     canvas.setFillColor(BLACK)
     canvas.drawString(card_x + card_width + 16, card_y + 73, "Cari huruf ini")
 
-    distractors = [char for char, _ in LETTERS if char != letter]
-    cells = [letter] * 5 + rng.choices(distractors, k=11)
+    distractors = [character for character in find_letter_group(letter) if character != letter]
+    cells = [letter] * 5 + [distractors[index % len(distractors)] for index in range(11)]
     rng.shuffle(cells)
     grid_left, grid_top = 38, PAGE_H - 286
     cell_size, gap = 115, 9
@@ -305,18 +320,35 @@ def main() -> None:
     parser.add_argument(
         "-l",
         "--letter",
-        help="Buat worksheet untuk satu huruf, misalnya ا atau Alif. Default: semua huruf.",
+        help="Buat worksheet untuk satu huruf, misalnya Alif. Default: semua huruf.",
     )
     parser.add_argument("--seed", type=int, default=2026, help="Seed acak untuk halaman pencarian.")
-    parser.add_argument("--font", type=Path, help="Lokasi font TTF reguler yang mendukung Arab.")
     parser.add_argument(
-        "--bold-font", type=Path, help="Lokasi font TTF tebal yang mendukung Arab."
+        "--regular-font",
+        "--font",
+        dest="font",
+        type=Path,
+        help="Lokasi font TTF reguler untuk teks dan huruf biasa (harus mendukung Arab).",
+    )
+    parser.add_argument(
+        "--bold-font",
+        type=Path,
+        help="Lokasi font TTF tebal untuk judul dan contoh (harus mendukung Arab).",
+    )
+    parser.add_argument(
+        "--dotted-font",
+        type=Path,
+        help=(
+            "Lokasi font TTF untuk bentuk huruf pada latihan dotted "
+            "(harus mendukung Arab). Default: gunakan font reguler."
+        ),
     )
     args = parser.parse_args()
 
     font_path = args.font or find_font()
     bold_path = args.bold_font or (find_font(bold=True) if args.font is None else font_path)
-    for path in (font_path, bold_path):
+    dotted_font_path = args.dotted_font or font_path
+    for path in (font_path, bold_path, dotted_font_path):
         if not path.is_file():
             parser.error(f"File font tidak ditemukan: {path}")
     try:
@@ -333,7 +365,7 @@ def main() -> None:
 
     for character, name in letters:
         draw_intro_page(canvas, character, name, font_path)
-        draw_writing_page(canvas, character, name, font_path)
+        draw_writing_page(canvas, character, name, dotted_font_path)
         draw_find_page(canvas, character, name, font_path, rng)
 
     canvas.save()
