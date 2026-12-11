@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import random
 from functools import lru_cache
 from pathlib import Path
@@ -79,7 +80,81 @@ def find_font(bold: bool = False) -> Path:
             return candidate
     raise FileNotFoundError(
         "Font TTF dengan dukungan Arab tidak ditemukan. "
-        "Gunakan argumen --font dan --bold-font untuk menentukan lokasinya."
+        "Gunakan --regular-font dan --bold-font untuk menentukan nama font atau lokasinya."
+    )
+
+
+def normalized_font_name(value: str) -> str:
+    return "".join(character for character in value.casefold() if character.isalnum())
+
+
+@lru_cache(maxsize=1)
+def local_font_files() -> tuple[Path, ...]:
+    project_dir = Path(__file__).resolve().parent
+    font_dirs = [
+        project_dir / "fonts",
+        Path.cwd() / "fonts",
+        Path.home() / ".fonts",
+        Path.home() / ".local" / "share" / "fonts",
+        Path("/usr/share/fonts"),
+        Path("/usr/local/share/fonts"),
+        Path("/Library/Fonts"),
+        Path("/System/Library/Fonts"),
+        Path.home() / "Library" / "Fonts",
+    ]
+    if os.name == "nt":
+        windows_dir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+        font_dirs.extend(
+            [
+                windows_dir / "Fonts",
+                Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Windows" / "Fonts",
+            ]
+        )
+
+    files = set()
+    for directory in font_dirs:
+        if directory.is_dir():
+            files.update(
+                path for path in directory.rglob("*") if path.is_file() and path.suffix.casefold() == ".ttf"
+            )
+    return tuple(sorted(files, key=lambda path: str(path).casefold()))
+
+
+def resolve_font(font_name_or_path: str | None, default: Path, purpose: str) -> Path:
+    if not font_name_or_path:
+        return default
+
+    requested_path = Path(font_name_or_path).expanduser()
+    if requested_path.is_file():
+        return requested_path
+    if requested_path.is_absolute() or requested_path.parent != Path("."):
+        raise FileNotFoundError(f"File font untuk {purpose} tidak ditemukan: {requested_path}")
+
+    requested_name = normalized_font_name(requested_path.stem)
+    if not requested_name:
+        raise FileNotFoundError(f"Nama font untuk {purpose} tidak valid: {font_name_or_path!r}")
+
+    name_variants = {requested_name}
+    if "bold" in requested_name:
+        name_variants.add(requested_name.replace("bold", "bd"))
+
+    matches = [
+        path
+        for path in local_font_files()
+        if any(normalized_font_name(path.stem).startswith(name) for name in name_variants)
+    ]
+    if matches:
+        def match_priority(path: Path) -> tuple[int, str]:
+            stem = normalized_font_name(path.stem)
+            suffix = stem[len(requested_name) :]
+            preferred_style = suffix.startswith(("regular", "normal", "book", "medium"))
+            return (0 if stem in name_variants else 1 if preferred_style else 2, str(path).casefold())
+
+        return min(matches, key=match_priority)
+
+    raise FileNotFoundError(
+        f"Font {font_name_or_path!r} untuk {purpose} tidak ditemukan. "
+        "Gunakan nama file/family font yang terpasang, atau berikan path ke file TTF."
     )
 
 
@@ -125,8 +200,7 @@ def dotted_glyph_points(
     character: str, font_path: str, font_size: int, step: int
 ) -> tuple[tuple[int, int], ...]:
     font = ImageFont.truetype(font_path, font_size)
-    visual_character = shape_arabic(character)
-    bounds = font.getbbox(visual_character)
+    bounds = font.getbbox(character)
     padding = step * 2
     image = Image.new(
         "L",
@@ -134,7 +208,7 @@ def dotted_glyph_points(
         0,
     )
     draw = ImageDraw.Draw(image)
-    draw.text((padding - bounds[0], padding - bounds[1]), visual_character, font=font, fill=255)
+    draw.text((padding - bounds[0], padding - bounds[1]), character, font=font, fill=255)
     pixels = image.load()
     return tuple(
         (x, y)
@@ -158,7 +232,7 @@ def draw_dotted_glyph(
         raise ValueError(f"Tidak dapat membuat pola titik untuk huruf {character!r}.")
 
     image_font = ImageFont.truetype(str(font_path), 300)
-    bounds = image_font.getbbox(shape_arabic(character))
+    bounds = image_font.getbbox(character)
     padding = 20
     image_width = bounds[2] - bounds[0] + padding * 2
     image_height = bounds[3] - bounds[1] + padding * 2
@@ -327,30 +401,33 @@ def main() -> None:
         "--regular-font",
         "--font",
         dest="font",
-        type=Path,
-        help="Lokasi font TTF reguler untuk teks dan huruf biasa (harus mendukung Arab).",
+        help=(
+            "Nama family font lokal (misalnya Arial) atau path file TTF untuk teks dan huruf biasa "
+            "(harus mendukung Arab)."
+        ),
     )
     parser.add_argument(
         "--bold-font",
-        type=Path,
-        help="Lokasi font TTF tebal untuk judul dan contoh (harus mendukung Arab).",
+        help="Nama family font lokal atau path file TTF tebal (harus mendukung Arab).",
     )
     parser.add_argument(
         "--dotted-font",
-        type=Path,
         help=(
-            "Lokasi font TTF untuk bentuk huruf pada latihan dotted "
+            "Nama family font lokal (misalnya Codystar) atau path file TTF untuk bentuk "
+            "huruf latihan dotted "
             "(harus mendukung Arab). Default: gunakan font reguler."
         ),
     )
     args = parser.parse_args()
 
-    font_path = args.font or find_font()
-    bold_path = args.bold_font or (find_font(bold=True) if args.font is None else font_path)
-    dotted_font_path = args.dotted_font or font_path
-    for path in (font_path, bold_path, dotted_font_path):
-        if not path.is_file():
-            parser.error(f"File font tidak ditemukan: {path}")
+    try:
+        regular_default = find_font() if args.font is None else Path()
+        font_path = resolve_font(args.font, regular_default, "reguler")
+        bold_default = font_path if args.font else find_font(bold=True)
+        bold_path = resolve_font(args.bold_font, bold_default, "tebal")
+        dotted_font_path = resolve_font(args.dotted_font, font_path, "dotted")
+    except FileNotFoundError as error:
+        parser.error(str(error))
     try:
         letters = [parse_letter(args.letter)] if args.letter else LETTERS
     except argparse.ArgumentTypeError as error:
