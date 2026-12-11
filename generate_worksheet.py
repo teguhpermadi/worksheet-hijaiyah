@@ -11,11 +11,12 @@ from pathlib import Path
 
 import arabic_reshaper
 from bidi.algorithm import get_display
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
 
@@ -55,6 +56,8 @@ GRAY = colors.HexColor("#B8B8B8")
 LIGHT_GRAY = colors.HexColor("#D4D4D4")
 PAGE_W, PAGE_H = A4
 FIND_GROUP_SIZE = 7
+DOT_STEP = 14
+DOT_RADIUS = 1.55
 
 
 def shape_arabic(text: str) -> str:
@@ -195,6 +198,63 @@ def rounded_box(
     canvas.roundRect(x, y, width, height, radius, stroke=1, fill=0)
 
 
+def draw_arabic_glyph(
+    canvas: Canvas,
+    character: str,
+    center_x: float,
+    center_y: float,
+    width: float,
+    height: float,
+    font_path: Path,
+    outline: bool = False,
+) -> None:
+    pixel_ratio = 4
+    image_width = max(1, round(width * pixel_ratio))
+    image_height = max(1, round(height * pixel_ratio))
+    font = ImageFont.truetype(str(font_path), 1200)
+    bounds = font.getbbox(character)
+    glyph_width = bounds[2] - bounds[0]
+    glyph_height = bounds[3] - bounds[1]
+    if glyph_width <= 0 or glyph_height <= 0:
+        raise ValueError(
+            f"Font {font_path.name!r} tidak memiliki glyph Arab untuk huruf {character!r}."
+        )
+    padding = 12
+    glyph = Image.new("L", (glyph_width + padding * 2, glyph_height + padding * 2), 0)
+    ImageDraw.Draw(glyph).text(
+        (padding - bounds[0], padding - bounds[1]),
+        character,
+        font=font,
+        fill=255,
+    )
+
+    max_glyph_width = round(image_width * 0.86)
+    max_glyph_height = round(image_height * 0.86)
+    scale = min(max_glyph_width / glyph.width, max_glyph_height / glyph.height)
+    glyph = glyph.resize(
+        (max(1, round(glyph.width * scale)), max(1, round(glyph.height * scale))),
+        Image.Resampling.LANCZOS,
+    )
+    mask = Image.new("L", (image_width, image_height), 0)
+    mask.paste(glyph, ((image_width - glyph.width) // 2, (image_height - glyph.height) // 2))
+
+    if outline:
+        outer = mask.filter(ImageFilter.MaxFilter(11))
+        inner = mask.filter(ImageFilter.MinFilter(11))
+        mask = ImageChops.subtract(outer, inner)
+
+    image = Image.new("RGBA", mask.size, (0, 0, 0, 0))
+    image.putalpha(mask)
+    canvas.drawImage(
+        ImageReader(image),
+        center_x - width / 2,
+        center_y - height / 2,
+        width=width,
+        height=height,
+        mask="auto",
+    )
+
+
 @lru_cache(maxsize=256)
 def dotted_glyph_points(
     character: str, font_path: str, font_size: int, step: int
@@ -227,7 +287,7 @@ def draw_dotted_glyph(
     height: float,
     font_path: Path,
 ) -> None:
-    points = dotted_glyph_points(character, str(font_path), 300, 10)
+    points = dotted_glyph_points(character, str(font_path), 300, DOT_STEP)
     if not points:
         raise ValueError(f"Tidak dapat membuat pola titik untuk huruf {character!r}.")
 
@@ -245,13 +305,13 @@ def draw_dotted_glyph(
         canvas.circle(
             origin_x + (x + 0.5) * scale,
             origin_y + (image_height - y - 0.5) * scale,
-            max(1.15, 1.65 * scale),
+            max(DOT_RADIUS, 1.65 * scale),
             stroke=0,
             fill=1,
         )
 
 
-def draw_intro_page(canvas: Canvas, letter: str, name: str, font_path: Path) -> None:
+def draw_intro_page(canvas: Canvas, letter: str, name: str, arabic_font_path: Path) -> None:
     draw_centered(
         canvas,
         f"HALO, INI HURUF {name.upper()}!",
@@ -264,14 +324,27 @@ def draw_intro_page(canvas: Canvas, letter: str, name: str, font_path: Path) -> 
     box_width, box_height = 260, 440
     box_x, box_y = center_x - box_width / 2, 220
     rounded_box(canvas, box_x, box_y, box_width, box_height, 18)
-    draw_centered(canvas, shape_arabic(letter), center_x, box_y + 152, "Worksheet-Bold", 220)
+    draw_arabic_glyph(
+        canvas,
+        letter,
+        center_x,
+        box_y + box_height / 2,
+        210,
+        340,
+        arabic_font_path,
+        outline=True,
+    )
     draw_centered(canvas, name, center_x, 170, "Worksheet-Bold", 34)
     draw_centered(canvas, f"Warnai huruf {name}!", center_x, 137, "Worksheet", 19)
     canvas.showPage()
 
 
 def draw_writing_page(
-    canvas: Canvas, letter: str, name: str, dotted_font_path: Path
+    canvas: Canvas,
+    letter: str,
+    name: str,
+    arabic_font_path: Path,
+    dotted_font_path: Path,
 ) -> None:
     draw_heading(
         canvas,
@@ -283,8 +356,14 @@ def draw_writing_page(
     box_x = center_x - box_width / 2
     box_y = PAGE_H - 258
     rounded_box(canvas, box_x, box_y, box_width, box_height, 12)
-    draw_centered(
-        canvas, shape_arabic(letter), center_x, box_y + 27, "Worksheet-Bold", 80
+    draw_arabic_glyph(
+        canvas,
+        letter,
+        center_x,
+        box_y + box_height / 2,
+        96,
+        96,
+        arabic_font_path,
     )
     draw_centered(canvas, "Contoh", center_x, box_y - 24, "Worksheet-Bold", 16)
 
@@ -328,7 +407,11 @@ def find_letter_group(letter: str) -> list[str]:
 
 
 def draw_find_page(
-    canvas: Canvas, letter: str, name: str, font_path: Path, rng: random.Random
+    canvas: Canvas,
+    letter: str,
+    name: str,
+    arabic_font_path: Path,
+    rng: random.Random,
 ) -> None:
     draw_heading(
         canvas,
@@ -338,13 +421,14 @@ def draw_find_page(
     card_width, card_height = 130, 130
     card_x, card_y = 68, PAGE_H - 252
     rounded_box(canvas, card_x, card_y, card_width, card_height, 10)
-    draw_centered(
+    draw_arabic_glyph(
         canvas,
-        shape_arabic(letter),
+        letter,
         card_x + card_width / 2,
-        card_y + 38,
-        "Worksheet-Bold",
-        78,
+        card_y + card_height / 2,
+        92,
+        92,
+        arabic_font_path,
     )
     canvas.setFont("Worksheet-Bold", 17)
     canvas.setFillColor(BLACK)
@@ -362,13 +446,14 @@ def draw_find_page(
         x = grid_left + column * (cell_size + gap)
         y = grid_top - (row + 1) * cell_size - row * gap
         rounded_box(canvas, x, y, cell_size, cell_size, 9)
-        draw_centered(
+        draw_arabic_glyph(
             canvas,
-            shape_arabic(character),
+            character,
             x + cell_size / 2,
-            y + 34,
-            "Worksheet-Bold",
-            66,
+            y + cell_size / 2,
+            84,
+            84,
+            arabic_font_path,
         )
     canvas.showPage()
 
@@ -411,11 +496,18 @@ def main() -> None:
         help="Nama family font lokal atau path file TTF tebal (harus mendukung Arab).",
     )
     parser.add_argument(
+        "--arabic-font",
+        help=(
+            "Nama family font lokal atau path file TTF khusus untuk bentuk glyph Arab. "
+            "Default: gunakan --dotted-font jika diisi, selain itu --bold-font."
+        ),
+    )
+    parser.add_argument(
         "--dotted-font",
         help=(
             "Nama family font lokal (misalnya Codystar) atau path file TTF untuk bentuk "
-            "huruf latihan dotted "
-            "(harus mendukung Arab). Default: gunakan font reguler."
+            "huruf latihan dotted (harus mendukung Arab). Jika diisi, font ini juga dipakai "
+            "untuk huruf Arab solid kecuali --arabic-font ditentukan."
         ),
     )
     args = parser.parse_args()
@@ -425,7 +517,13 @@ def main() -> None:
         font_path = resolve_font(args.font, regular_default, "reguler")
         bold_default = font_path if args.font else find_font(bold=True)
         bold_path = resolve_font(args.bold_font, bold_default, "tebal")
-        dotted_font_path = resolve_font(args.dotted_font, font_path, "dotted")
+        requested_dotted_font = resolve_font(args.dotted_font, font_path, "dotted")
+        arabic_default = requested_dotted_font if args.dotted_font else bold_path
+        arabic_font_path = resolve_font(args.arabic_font, arabic_default, "Arab")
+        dotted_font_path = (
+            requested_dotted_font if args.dotted_font else
+            arabic_font_path if args.arabic_font else font_path
+        )
     except FileNotFoundError as error:
         parser.error(str(error))
     try:
@@ -441,9 +539,11 @@ def main() -> None:
     rng = random.Random(args.seed)
 
     for character, name in letters:
-        draw_intro_page(canvas, character, name, font_path)
-        draw_writing_page(canvas, character, name, dotted_font_path)
-        draw_find_page(canvas, character, name, font_path, rng)
+        draw_intro_page(canvas, character, name, arabic_font_path)
+        draw_writing_page(
+            canvas, character, name, arabic_font_path, dotted_font_path
+        )
+        draw_find_page(canvas, character, name, arabic_font_path, rng)
 
     canvas.save()
     print(f"PDF berhasil dibuat: {args.output.resolve()} ({len(letters) * 3} halaman)")
