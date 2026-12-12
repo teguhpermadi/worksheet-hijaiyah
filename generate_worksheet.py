@@ -748,6 +748,18 @@ def main() -> None:
     canvas.setAuthor("Generator Worksheet Hijaiyah")
     rng = random.Random(args.seed)
 
+    cover_path = Path(__file__).resolve().parent / "assets" / "cover.png"
+    canvas.drawImage(
+        ImageReader(str(cover_path)),
+        0,
+        0,
+        width=PAGE_W,
+        height=PAGE_H,
+        preserveAspectRatio=True,
+        anchor="c",
+    )
+    canvas.showPage()
+
     for character, name in letters:
         draw_intro_page(canvas, character, name, arabic_font_path)
         draw_writing_page(
