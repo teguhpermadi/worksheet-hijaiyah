@@ -494,49 +494,6 @@ def draw_dotted_glyph(
         )
 
 
-def draw_intro_page(
-    canvas: Canvas, letter: str, name: str, arabic_font_path: Path
-) -> None:
-    accent, background, card, ink = palette_for_letter(letter)
-    draw_page_background(canvas, accent, background)
-    draw_centered(
-        canvas,
-        f"HALO, INI HURUF {name.upper()}!",
-        PAGE_W / 2,
-        PAGE_H - 70,
-        "Worksheet-Bold",
-        23,
-        ink,
-    )
-    center_x = PAGE_W / 2
-    box_width, box_height = 260, 440
-    box_x, box_y = center_x - box_width / 2, 220
-    rounded_box(
-        canvas, box_x, box_y, box_width, box_height, 18, accent, card
-    )
-    draw_arabic_glyph(
-        canvas,
-        letter,
-        center_x,
-        box_y + box_height / 2,
-        210,
-        340,
-        arabic_font_path,
-        color=accent,
-    )
-    draw_centered(canvas, name, center_x, 170, "Worksheet-Bold", 34, accent)
-    draw_centered(
-        canvas,
-        f"Perhatikan bentuk huruf {name}!",
-        center_x,
-        137,
-        "Worksheet",
-        19,
-        ink,
-    )
-    canvas.showPage()
-
-
 def draw_writing_page(
     canvas: Canvas,
     letter: str,
@@ -761,14 +718,16 @@ def main() -> None:
     canvas.showPage()
 
     for character, name in letters:
-        draw_intro_page(canvas, character, name, arabic_font_path)
         draw_writing_page(
             canvas, character, name, arabic_font_path, dotted_font_path
         )
         draw_find_page(canvas, character, name, arabic_font_path, rng)
 
     canvas.save()
-    print(f"PDF berhasil dibuat: {args.output.resolve()} ({len(letters) * 3} halaman)")
+    print(
+        f"PDF berhasil dibuat: {args.output.resolve()} "
+        f"({len(letters) * 2 + 1} halaman, termasuk sampul)"
+    )
 
 
 if __name__ == "__main__":
