@@ -55,10 +55,35 @@ LETTERS = [
 BLACK = colors.HexColor("#171717")
 GRAY = colors.HexColor("#B8B8B8")
 LIGHT_GRAY = colors.HexColor("#D4D4D4")
+PASTEL_PALETTE = (
+    ("#D979A1", "#FFF4F8", "#FFFFFF", "#754058"),
+    ("#58A88D", "#F0FAF5", "#FFFFFF", "#315F50"),
+    ("#927BC8", "#F6F2FC", "#FFFFFF", "#5C4B84"),
+    ("#D88968", "#FFF5EF", "#FFFFFF", "#80513D"),
+    ("#5B9FC2", "#F0F8FC", "#FFFFFF", "#3B6175"),
+    ("#C39A48", "#FCF8EB", "#FFFFFF", "#75602F"),
+)
 PAGE_W, PAGE_H = A4
 FIND_GROUP_SIZE = 7
 DOT_STEP = 18
 DOT_RADIUS = 1.55
+
+
+def palette_for_letter(
+    letter: str,
+) -> tuple[colors.Color, colors.Color, colors.Color, colors.Color]:
+    letter_index = next(
+        index for index, (character, _) in enumerate(LETTERS) if character == letter
+    )
+    accent, background, card, ink = PASTEL_PALETTE[
+        letter_index % len(PASTEL_PALETTE)
+    ]
+    return (
+        colors.HexColor(accent),
+        colors.HexColor(background),
+        colors.HexColor(card),
+        colors.HexColor(ink),
+    )
 
 
 def shape_arabic(text: str) -> str:
@@ -181,9 +206,53 @@ def draw_centered(
     canvas.drawCentredString(center_x, baseline_y, text)
 
 
-def draw_heading(canvas: Canvas, title: str, subtitle: str) -> None:
-    draw_centered(canvas, title.upper(), PAGE_W / 2, PAGE_H - 66, "Worksheet-Bold", 24)
-    draw_centered(canvas, subtitle, PAGE_W / 2, PAGE_H - 94, "Worksheet", 13)
+def draw_heading(
+    canvas: Canvas,
+    title: str,
+    subtitle: str,
+    accent: colors.Color = BLACK,
+    ink: colors.Color = BLACK,
+) -> None:
+    draw_centered(
+        canvas, title.upper(), PAGE_W / 2, PAGE_H - 66, "Worksheet-Bold", 24, ink
+    )
+    draw_centered(canvas, subtitle, PAGE_W / 2, PAGE_H - 94, "Worksheet", 13, ink)
+    canvas.setStrokeColor(accent)
+    canvas.setLineWidth(2)
+    canvas.line(PAGE_W / 2 - 28, PAGE_H - 108, PAGE_W / 2 + 28, PAGE_H - 108)
+
+
+def draw_page_background(
+    canvas: Canvas, accent: colors.Color, background: colors.Color
+) -> None:
+    canvas.saveState()
+    canvas.setFillColor(background)
+    canvas.rect(0, 0, PAGE_W, PAGE_H, stroke=0, fill=1)
+
+    top = canvas.beginPath()
+    top.moveTo(0, PAGE_H)
+    top.lineTo(PAGE_W, PAGE_H)
+    top.lineTo(PAGE_W, PAGE_H - 26)
+    top.curveTo(
+        PAGE_W * 0.72,
+        PAGE_H - 34,
+        PAGE_W * 0.38,
+        PAGE_H - 20,
+        0,
+        PAGE_H - 32,
+    )
+    top.close()
+    canvas.setFillColor(accent)
+    canvas.drawPath(top, stroke=0, fill=1)
+
+    footer = canvas.beginPath()
+    footer.moveTo(0, 0)
+    footer.lineTo(PAGE_W, 0)
+    footer.lineTo(PAGE_W, 5)
+    footer.curveTo(PAGE_W * 0.67, 9, PAGE_W * 0.34, 4, 0, 8)
+    footer.close()
+    canvas.drawPath(footer, stroke=0, fill=1)
+    canvas.restoreState()
 
 
 def rounded_box(
@@ -193,10 +262,16 @@ def rounded_box(
     width: float,
     height: float,
     radius: float = 10,
+    stroke_color: colors.Color = BLACK,
+    fill_color: colors.Color | None = None,
 ) -> None:
-    canvas.setStrokeColor(BLACK)
+    canvas.setStrokeColor(stroke_color)
     canvas.setLineWidth(1.3)
-    canvas.roundRect(x, y, width, height, radius, stroke=1, fill=0)
+    if fill_color is not None:
+        canvas.setFillColor(fill_color)
+    canvas.roundRect(
+        x, y, width, height, radius, stroke=1, fill=int(fill_color is not None)
+    )
 
 
 def draw_arabic_glyph(
@@ -208,6 +283,7 @@ def draw_arabic_glyph(
     height: float,
     font_path: Path,
     outline: bool = False,
+    color: colors.Color = BLACK,
 ) -> None:
     pixel_ratio = 4
     image_width = max(1, round(width * pixel_ratio))
@@ -244,7 +320,10 @@ def draw_arabic_glyph(
         inner = mask.filter(ImageFilter.MinFilter(11))
         mask = ImageChops.subtract(outer, inner)
 
-    image = Image.new("RGBA", mask.size, (0, 0, 0, 0))
+    rgb = tuple(
+        round(channel * 255) for channel in (color.red, color.green, color.blue)
+    )
+    image = Image.new("RGBA", mask.size, (*rgb, 0))
     image.putalpha(mask)
     canvas.drawImage(
         ImageReader(image),
@@ -389,6 +468,7 @@ def draw_dotted_glyph(
     width: float,
     height: float,
     font_path: Path,
+    color: colors.Color = BLACK,
 ) -> None:
     points = dotted_glyph_points(character, str(font_path), 300, DOT_STEP)
     if not points:
@@ -403,7 +483,7 @@ def draw_dotted_glyph(
     origin_x = center_x - image_width * scale / 2
     origin_y = center_y - image_height * scale / 2
 
-    canvas.setFillColor(BLACK)
+    canvas.setFillColor(color)
     for x, y in points:
         canvas.circle(
             origin_x + (x + 0.5) * scale,
@@ -414,7 +494,11 @@ def draw_dotted_glyph(
         )
 
 
-def draw_intro_page(canvas: Canvas, letter: str, name: str, arabic_font_path: Path) -> None:
+def draw_intro_page(
+    canvas: Canvas, letter: str, name: str, arabic_font_path: Path
+) -> None:
+    accent, background, card, ink = palette_for_letter(letter)
+    draw_page_background(canvas, accent, background)
     draw_centered(
         canvas,
         f"HALO, INI HURUF {name.upper()}!",
@@ -422,11 +506,14 @@ def draw_intro_page(canvas: Canvas, letter: str, name: str, arabic_font_path: Pa
         PAGE_H - 70,
         "Worksheet-Bold",
         23,
+        ink,
     )
     center_x = PAGE_W / 2
     box_width, box_height = 260, 440
     box_x, box_y = center_x - box_width / 2, 220
-    rounded_box(canvas, box_x, box_y, box_width, box_height, 18)
+    rounded_box(
+        canvas, box_x, box_y, box_width, box_height, 18, accent, card
+    )
     draw_arabic_glyph(
         canvas,
         letter,
@@ -435,10 +522,18 @@ def draw_intro_page(canvas: Canvas, letter: str, name: str, arabic_font_path: Pa
         210,
         340,
         arabic_font_path,
-        outline=True,
+        color=accent,
     )
-    draw_centered(canvas, name, center_x, 170, "Worksheet-Bold", 34)
-    draw_centered(canvas, f"Warnai huruf {name}!", center_x, 137, "Worksheet", 19)
+    draw_centered(canvas, name, center_x, 170, "Worksheet-Bold", 34, accent)
+    draw_centered(
+        canvas,
+        f"Perhatikan bentuk huruf {name}!",
+        center_x,
+        137,
+        "Worksheet",
+        19,
+        ink,
+    )
     canvas.showPage()
 
 
@@ -449,16 +544,20 @@ def draw_writing_page(
     arabic_font_path: Path,
     dotted_font_path: Path,
 ) -> None:
+    accent, background, card, ink = palette_for_letter(letter)
+    draw_page_background(canvas, accent, background)
     draw_heading(
         canvas,
         f"Ayo Menulis Huruf {name}!",
         "Tebalkan huruf, lalu coba tulis sendiri!",
+        accent,
+        ink,
     )
     center_x = PAGE_W / 2
     box_width, box_height = 128, 132
     box_x = center_x - box_width / 2
     box_y = PAGE_H - 258
-    rounded_box(canvas, box_x, box_y, box_width, box_height, 12)
+    rounded_box(canvas, box_x, box_y, box_width, box_height, 12, accent, card)
     draw_arabic_glyph(
         canvas,
         letter,
@@ -467,8 +566,9 @@ def draw_writing_page(
         96,
         96,
         arabic_font_path,
+        color=accent,
     )
-    draw_centered(canvas, "Contoh", center_x, box_y - 24, "Worksheet-Bold", 16)
+    draw_centered(canvas, "Contoh", center_x, box_y - 24, "Worksheet-Bold", 16, ink)
 
     left, right = 54, PAGE_W - 54
     columns = 5
@@ -484,9 +584,10 @@ def draw_writing_page(
                 cell_width * 0.65,
                 84,
                 dotted_font_path,
+                accent,
             )
 
-    canvas.setStrokeColor(LIGHT_GRAY)
+    canvas.setStrokeColor(accent)
     canvas.setLineWidth(1)
     canvas.setDash(4, 3)
     for y in [PAGE_H - 640, PAGE_H - 700, PAGE_H - 760, PAGE_H - 820]:
@@ -516,14 +617,18 @@ def draw_find_page(
     arabic_font_path: Path,
     rng: random.Random,
 ) -> None:
+    accent, background, card, ink = palette_for_letter(letter)
+    draw_page_background(canvas, accent, background)
     draw_heading(
         canvas,
         f"Temukan Huruf {name}!",
         f"Cari dan lingkari semua huruf {name}!",
+        accent,
+        ink,
     )
     card_width, card_height = 130, 130
     card_x, card_y = 68, PAGE_H - 252
-    rounded_box(canvas, card_x, card_y, card_width, card_height, 10)
+    rounded_box(canvas, card_x, card_y, card_width, card_height, 10, accent, card)
     draw_arabic_glyph(
         canvas,
         letter,
@@ -532,9 +637,10 @@ def draw_find_page(
         92,
         92,
         arabic_font_path,
+        color=accent,
     )
     canvas.setFont("Worksheet-Bold", 17)
-    canvas.setFillColor(BLACK)
+    canvas.setFillColor(ink)
     canvas.drawString(card_x + card_width + 16, card_y + 73, "Cari huruf ini")
 
     distractors = [character for character in find_letter_group(letter) if character != letter]
@@ -548,7 +654,7 @@ def draw_find_page(
         row, column = divmod(index, 4)
         x = grid_left + column * (cell_size + gap)
         y = grid_top - (row + 1) * cell_size - row * gap
-        rounded_box(canvas, x, y, cell_size, cell_size, 9)
+        rounded_box(canvas, x, y, cell_size, cell_size, 9, accent, card)
         draw_arabic_glyph(
             canvas,
             character,
@@ -557,6 +663,7 @@ def draw_find_page(
             84,
             84,
             arabic_font_path,
+            color=ink,
         )
     canvas.showPage()
 
